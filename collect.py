@@ -162,8 +162,11 @@ def parse_feed(body: bytes) -> list[dict]:
             root = ET.fromstring(text.encode("utf-8"))
         except ET.ParseError:
             items = parse_feed_lenient(text)
-            if not items and re.search(r"<(item|entry)\b", text):
-                raise ValueError("the feed has items but none could be parsed") from None   # shows up in health instead of "ok, 0 items"
+            if not items:
+                if re.search(r"<(item|entry)\b", text):
+                    raise ValueError("the feed has items but none could be parsed") from None   # shows up in health instead of "ok, 0 items"
+                if re.search(r"<html\b", text, re.I):
+                    raise ValueError("not a feed: an HTML page came back (blocked?)") from None
             return items
     items = []
     for node in root.iter("item"):

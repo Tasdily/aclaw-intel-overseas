@@ -204,6 +204,15 @@
       "url": "https://docs.x.ai/docs/models",
       "mode": "text",
       "tier": 1
+    },
+    {
+      "id": "importai_jackclark",
+      "name": "Jack Clark · Import AI（作者站点）",
+      "type": "feed",
+      "url": "https://jack-clark.net/feed/",
+      "tier": 3,
+      "max_age_hours": 336,
+      "limit": 3
     }
   ],
   "search": {
