@@ -326,6 +326,8 @@ def fetch_source(source: dict) -> list[dict]:
             status, body = http(url, accept=accept, browser=True, headers=headers)
         if status != 200:
             last = f"HTTP {status} from {urllib.parse.urlsplit(url).netloc}"
+            hint = " ".join(re.sub(r"<[^>]+>", " ", body.decode("utf-8", "replace")).split())[:90]     # the error page often says why
+            last += f": {hint}" if hint else ""
             continue
         try:
             if kind in ("feed", "youtube"):

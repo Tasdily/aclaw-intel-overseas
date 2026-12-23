@@ -100,6 +100,15 @@ class RedditAndPapersTests(unittest.TestCase):
                 collect.fetch_source(source)
         self.assertEqual(seen, [False])                        # a 200 with an HTML body is not retried as a browser
 
+    def test_an_error_status_reports_what_the_page_says(self):
+        page = b"<html><body><h1>Bad request</h1><p>This feed moved to /blog/feed.xml</p></body></html>"
+        with mock.patch.object(collect, "http", lambda url, **kw: (400, page)):
+            with self.assertRaisesRegex(RuntimeError, r"HTTP 400 from ai\.meta\.com: Bad request This feed moved to /blog/feed\.xml"):
+                collect.fetch_source({"id": "meta", "type": "feed", "url": "https://ai.meta.com/blog/rss/"})
+        with mock.patch.object(collect, "http", lambda url, **kw: (403, b"")):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403 from ai\.meta\.com$"):
+                collect.fetch_source({"id": "meta", "type": "feed", "url": "https://ai.meta.com/blog/rss/"})
+
     def test_broken_feeds_are_repaired_before_parsing(self):
         broken = b'<?xml version="1.0"?><rss><channel><item><title>Research &amp; engineering: Q&amp;A &lt;b&gt;news&lt;/b&gt;</title><link>https://meta.test/a</link>' \
                  b'<description>five < 6 and a \x01 control char</description></item></channel></rss>'
@@ -192,7 +201,7 @@ class CollectAndPushTests(unittest.TestCase):
             with_search = collect.collect(config, now_hour=2)
         self.assertEqual([h["id"] for h in no_search["health"]], ["ok_feed", "down"])
         self.assertEqual((no_search["health"][0]["ok"], no_search["health"][0]["count"], no_search["health"][0]["name"]), (True, 1, "OK"))
-        self.assertEqual((no_search["health"][1]["ok"], no_search["health"][1]["error"]), (False, "RuntimeError: HTTP 503 from b.test"))
+        self.assertEqual((no_search["health"][1]["ok"], no_search["health"][1]["error"]), (False, "RuntimeError: HTTP 503 from b.test: down"))
         self.assertEqual(len(no_search["items"]), 1)
         self.assertEqual(len(with_search["items"]), 2)                  # plus the search results, tagged with the query
         self.assertEqual((with_search["items"][1]["extra"]["query"], with_search["items"][1]["extra"]["engine"]), ("q", "bing-global"))
