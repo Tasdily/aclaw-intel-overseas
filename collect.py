@@ -39,8 +39,10 @@ MAX_BODY = 8_000_000
 
 
 # ------------------------------------------------------------------ plumbing
-def http(url: str, timeout: int = 25, accept: str = "*/*", browser: bool = False) -> tuple[int, bytes]:
-    request = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA if browser else UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"})
+def http(url: str, timeout: int = 25, accept: str = "*/*", browser: bool = False, headers: dict | None = None) -> tuple[int, bytes]:
+    base = {"User-Agent": BROWSER_UA if browser else UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"}
+    base.update(headers or {})
+    request = urllib.request.Request(url, headers=base)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, response.read(MAX_BODY)
@@ -155,7 +157,14 @@ def parse_feed(body: bytes) -> list[dict]:
     try:
         root = ET.fromstring(body)
     except ET.ParseError:
-        root = ET.fromstring(clean_xml(body))
+        text = clean_xml(body).decode("utf-8")
+        try:
+            root = ET.fromstring(text.encode("utf-8"))
+        except ET.ParseError:
+            items = parse_feed_lenient(text)
+            if not items and re.search(r"<(item|entry)\b", text):
+                raise ValueError("the feed has items but none could be parsed") from None   # shows up in health instead of "ok, 0 items"
+            return items
     items = []
     for node in root.iter("item"):
         summary = node.findtext("description") or node.findtext("content:encoded", namespaces=NS) or ""
@@ -224,6 +233,57 @@ def parse_links(body: bytes, base_url: str, include: str | None) -> list[dict]:
     return items
 
 
+def parse_feed_lenient(text: str) -> list[dict]:
+    """Feeds no XML parser accepts (undeclared namespaces, stray tags): pull the fields out with regular expressions."""
+    items = []
+    for block in re.findall(r"<item\b.*?</item>", text, re.S | re.I) or re.findall(r"<entry\b.*?</entry>", text, re.S | re.I):
+        def field(name: str) -> str:
+            found = re.search(rf"<{re.escape(name)}\b[^>]*>(.*?)</{re.escape(name)}>", block, re.S | re.I)
+            return found.group(1) if found else ""
+        link = field("link").strip()
+        if not link:
+            href = re.search(r"""<link\b[^>]*href=["']([^"']+)""", block)
+            link = href.group(1) if href else ""
+        title = text_of(field("title"))
+        description = next((value for value in (field("description"), field("summary"), field("content:encoded"), field("content")) if value), "")
+        if link and title:
+            items.append({"url": link, "title": title, "snippet": text_of(description)[:700], "author": None,
+                          "published_at": parse_time(field("pubDate") or field("published") or field("updated"))})
+    return items
+
+
+def parse_substack(body: bytes) -> list[dict]:
+    """A publication's public archive (what its own page loads): free posts only, newest first."""
+    posts = json.loads(body)
+    items = []
+    for post in posts if isinstance(posts, list) else []:
+        if post.get("audience") not in (None, "everyone") or not post.get("canonical_url"):
+            continue
+        bylines = post.get("bylines") or [{}]
+        items.append({"url": post["canonical_url"], "title": text_of(post.get("title") or ""), "snippet": text_of(post.get("subtitle") or "")[:700],
+                      "author": bylines[0].get("name") if isinstance(bylines[0], dict) else None, "published_at": parse_time(post.get("post_date"))})
+    return [item for item in items if item["title"]]
+
+
+_REDDIT_TOKEN: list = []
+
+
+def reddit_headers() -> dict:
+    """Reddit only serves shared cloud IPs with an app token (REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET, a free "script" app)."""
+    client_id, secret = os.environ.get("REDDIT_CLIENT_ID", ""), os.environ.get("REDDIT_CLIENT_SECRET", "")
+    if not (client_id and secret) or _REDDIT_TOKEN:
+        return {"Authorization": f"bearer {_REDDIT_TOKEN[0]}"} if _REDDIT_TOKEN else {}
+    import base64
+    request = urllib.request.Request("https://www.reddit.com/api/v1/access_token", data=b"grant_type=client_credentials",
+                                     headers={"Authorization": "Basic " + base64.b64encode(f"{client_id}:{secret}".encode()).decode("ascii"), "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            _REDDIT_TOKEN.append(json.loads(response.read().decode("utf-8")).get("access_token") or "")
+    except (urllib.error.URLError, OSError, ValueError, KeyError):
+        _REDDIT_TOKEN.append("")
+    return {"Authorization": f"bearer {_REDDIT_TOKEN[0]}"} if _REDDIT_TOKEN[0] else {}
+
+
 def channel_feed(handle_url: str) -> str:
     """A channel page (by handle) -> the channel's video feed URL."""
     status, body = http(handle_url, browser=True)
@@ -246,24 +306,32 @@ def fetch_source(source: dict) -> list[dict]:
         base = source["url"].split("/top")[0].rstrip("/")
         old = base.replace("://www.reddit.com", "://old.reddit.com")
         attempts = [f"{base}/top/.rss?t=day", f"{old}/top/.rss?t=day", source["url"], source["url"].replace("://www.reddit.com", "://old.reddit.com")]
+    if kind == "substack":                                 # the RSS of a Substack publication turns datacenter IPs away; its archive API may not
+        base = source["url"].rstrip("/").removesuffix("/feed")
+        attempts = [f"{base}/api/v1/archive?sort=new&limit=10", f"{base}/feed"]
     last = "no attempt"
-    accept = "application/json" if kind == "hf_papers" else "*/*"
+    accept = "application/json" if kind in ("hf_papers", "substack") else "*/*"
+    headers = reddit_headers() if kind == "reddit" else {}
+    if kind == "reddit" and headers:                       # with an app token the listing API is the better source (scores, comments)
+        attempts = [source["url"], *attempts]
     for index, url in enumerate(attempts):
         if index:
             time.sleep(2)
-        status, body = http(url, accept=accept)
+        status, body = http(url, accept=accept, headers=headers)
         if status in (403, 429):                            # many sites turn an unknown agent away but serve a browser
-            status, body = http(url, accept=accept, browser=True)
+            status, body = http(url, accept=accept, browser=True, headers=headers)
         if status != 200:
             last = f"HTTP {status} from {urllib.parse.urlsplit(url).netloc}"
             continue
         try:
             if kind in ("feed", "youtube"):
                 return parse_feed(body)
+            if kind == "substack":
+                return parse_substack(body) if "/api/" in url else parse_feed(body)
             if kind == "reddit":
-                if url.endswith(".rss?t=day") or ".rss" in url:
-                    return [dict(item, score=0) for item in parse_feed(body)]
-                return parse_reddit(body, base=urllib.parse.urlsplit(url).scheme + "://" + urllib.parse.urlsplit(url).netloc)
+                if ".json" in url:
+                    return parse_reddit(body, base=urllib.parse.urlsplit(url).scheme + "://" + urllib.parse.urlsplit(url).netloc)
+                return [dict(item, score=0) for item in parse_feed(body)]
             if kind == "hf_papers":
                 return parse_hf_papers(body)
             if kind == "links":
@@ -301,12 +369,16 @@ def parse_page(body: bytes, base_url: str) -> tuple[str, list[str], list[tuple[s
 
 def apply_filters(source: dict, items: list[dict]) -> list[dict]:
     keywords = [str(k).lower() for k in source.get("keywords") or []]
+    exclude = re.compile(source["exclude"], re.I) if source.get("exclude") else None
     max_age = float(source.get("max_age_hours") or 72) * 3600
     now = time.time()
     kept = []
     for item in items:
-        if keywords and not any(k in f"{item['title']} {item.get('snippet') or ''}".lower() for k in keywords):
+        text = f"{item['title']} {item.get('snippet') or ''}".lower()
+        if keywords and not any(k in text for k in keywords):
             continue
+        if "/shorts/" in item["url"] or (exclude and exclude.search(f"{item['title']} {item.get('snippet') or ''}")):
+            continue                                                   # YouTube Shorts and titled noise are not intelligence
         if int(item.get("score") or 0) < int(source.get("min_score") or 0):
             continue
         stamp = item.get("published_at")

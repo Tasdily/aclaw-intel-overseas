@@ -90,6 +90,47 @@ class RedditAndPapersTests(unittest.TestCase):
         items = collect.parse_feed(broken)
         self.assertEqual((items[0]["title"], items[0]["url"]), ("Research & engineering: Q&A news", "https://meta.test/a"))
 
+    def test_substack_archive_and_feeds_no_parser_accepts(self):
+        posts = [{"title": "Import AI #400", "canonical_url": "https://importai.substack.com/p/import-ai-400", "subtitle": "The most interesting <b>AI</b> news",
+                  "post_date": "2026-12-21T10:00:00.000Z", "audience": "everyone", "bylines": [{"name": "Jack Clark"}]},
+                 {"title": "Paid only", "canonical_url": "https://importai.substack.com/p/paid", "audience": "only_paid", "post_date": "2026-12-20T10:00:00.000Z"}]
+        items = collect.parse_substack(json.dumps(posts).encode())
+        self.assertEqual([(i["title"], i["author"], i["snippet"], i["published_at"]) for i in items],
+                         [("Import AI #400", "Jack Clark", "The most interesting AI news", "2026-12-21T10:00:00Z")])   # paid-only posts stay out
+        ugly = (b'<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><item><title>Meta &amp; more</title><foo:bar x="<">oops</foo:bar>'
+                b'<link>https://ai.meta.com/blog/one/</link><pubDate>Tue, 22 Dec 2026 09:00:00 GMT</pubDate><media:content url="x" />'
+                b'<description>First look</description></item></channel></rss>')
+        with self.assertRaises(ET.ParseError):
+            ET.fromstring(ugly)
+        items = collect.parse_feed(ugly)
+        self.assertEqual([(i["title"], i["url"], i["snippet"], i["published_at"]) for i in items],
+                         [("Meta & more", "https://ai.meta.com/blog/one/", "First look", "2026-12-22T09:00:00Z")])
+        with self.assertRaisesRegex(ValueError, "none could be parsed"):          # reported in health instead of "ok, 0 items"
+            collect.parse_feed(b'<rss><channel><item><link>https://x/1</link><x:title>unbound prefix, no plain title</x:title></item></channel></rss>')
+
+    def test_titled_noise_and_shorts_are_dropped(self):
+        source = {"id": "yt", "exclude": "How to with Lyria", "max_age_hours": 0}
+        items = [{"url": "https://www.youtube.com/watch?v=1", "title": "Swap genres | How to with Lyria 4"},
+                 {"url": "https://www.youtube.com/shorts/abc", "title": "What UFC Fans Missed"},
+                 {"url": "https://www.youtube.com/watch?v=2", "title": "Proving quantum memory with Gemini 4"}]
+        self.assertEqual([i["title"] for i in collect.apply_filters(source, items)], ["Proving quantum memory with Gemini 4"])
+
+    def test_reddit_uses_the_app_token_when_it_has_one(self):
+        source = {"id": "r", "type": "reddit", "url": "https://www.reddit.com/r/LocalLLaMA/top.json?t=day&limit=60"}
+        calls = []
+
+        def fake_http(url, **kwargs):
+            calls.append((url, kwargs.get("headers")))
+            return (200, REDDIT) if url == source["url"] else (403, b"blocked")
+        collect._REDDIT_TOKEN[:] = ["tok"]
+        try:
+            with mock.patch.object(collect, "http", fake_http):
+                items = collect.fetch_source(source)
+        finally:
+            collect._REDDIT_TOKEN.clear()
+        self.assertEqual(calls, [(source["url"], {"Authorization": "bearer tok"})])
+        self.assertEqual((items[0]["score"], items[0]["comments"]), (240, 31))
+
     def test_hf_papers(self):
         items = collect.parse_hf_papers(HF)
         self.assertEqual(len(items), 2)

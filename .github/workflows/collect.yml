@@ -27,4 +27,7 @@ jobs:
         env:
           INGEST_URL: ${{ vars.INGEST_URL }}
           INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+          # optional: a free Reddit "script" app (https://www.reddit.com/prefs/apps); without it the Reddit feeds stay failed
+          REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
+          REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
         run: python collect.py
