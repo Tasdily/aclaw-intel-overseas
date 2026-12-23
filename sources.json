@@ -1,0 +1,45 @@
+{
+  "_comment": "Sources the mainland server cannot reach. type: feed (RSS/Atom) | reddit (listing JSON, falls back to RSS) | hf_papers | links (news index) | page (relayed to the server's page-change sentinel). tier: 1 official, 2 papers/open source, 3 media, 4 community.",
+  "sources": [
+    {"id": "reddit_localllama", "name": "Reddit r/LocalLLaMA", "type": "reddit", "url": "https://www.reddit.com/r/LocalLLaMA/top.json?t=day&limit=60", "tier": 4, "min_score": 25, "limit": 15},
+    {"id": "reddit_ml", "name": "Reddit r/MachineLearning", "type": "reddit", "url": "https://www.reddit.com/r/MachineLearning/top.json?t=day&limit=60", "tier": 4, "min_score": 15, "limit": 10},
+    {"id": "reddit_singularity", "name": "Reddit r/singularity", "type": "reddit", "url": "https://www.reddit.com/r/singularity/top.json?t=day&limit=60", "tier": 4, "min_score": 80, "limit": 8},
+
+    {"id": "yt_deepmind", "name": "Google DeepMind（YouTube）", "type": "feed", "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCXUPKJO5MZQN11PqgIvyuvQ", "tier": 1, "limit": 6},
+    {"id": "yt_two_minute_papers", "name": "Two Minute Papers（YouTube）", "type": "feed", "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCbfYPyKQkL3_zq0kzBKHzCg", "tier": 4, "limit": 5},
+    {"id": "yt_ai_explained", "name": "AI Explained（YouTube）", "type": "feed", "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCuhKeupTaFDXtJnFfrist7A", "tier": 4, "limit": 5},
+    {"id": "yt_yannic_kilcher", "name": "Yannic Kilcher（YouTube）", "type": "feed", "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC4gK9GxnibN1N1p6JpUZlzg", "tier": 4, "limit": 5},
+    {"id": "yt_ibm_technology", "name": "IBM Technology（YouTube）", "type": "feed", "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCbir5s-foOXWPZYueKHCaKA", "tier": 4, "limit": 5,
+     "keywords": ["AI", "artificial intelligence", "LLM", "GPT", "model", "agent", "ChatGPT", "generative"]},
+    {"id": "yt_matt_wolfe", "name": "Matt Wolfe（YouTube）", "type": "feed", "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCst6I0PLy5M9WDfDle3o3tA", "tier": 4, "limit": 5},
+
+    {"id": "hf_papers", "name": "Hugging Face 每日论文", "type": "hf_papers", "url": "https://huggingface.co/api/daily_papers?limit=30", "tier": 2, "min_score": 15, "limit": 10},
+    {"id": "hf_blog", "name": "Hugging Face Blog", "type": "feed", "url": "https://huggingface.co/blog/feed.xml", "tier": 1, "limit": 8},
+
+    {"id": "oneusefulthing", "name": "Ethan Mollick · One Useful Thing", "type": "feed", "url": "https://oneusefulthing.org/feed", "tier": 3, "max_age_hours": 168, "limit": 3},
+    {"id": "importai", "name": "Jack Clark · Import AI", "type": "feed", "url": "https://importai.substack.com/feed", "tier": 3, "max_age_hours": 168, "limit": 3},
+    {"id": "thegradient", "name": "The Gradient", "type": "feed", "url": "https://thegradientpub.substack.com/feed", "tier": 3, "max_age_hours": 336, "limit": 3},
+
+    {"id": "meta_ai", "name": "Meta AI Blog", "type": "feed", "url": "https://ai.meta.com/blog/rss/", "tier": 1, "limit": 8},
+    {"id": "mistral", "name": "Mistral AI News", "type": "feed", "url": "https://mistral.ai/newsfeed.xml", "tier": 1, "limit": 8},
+    {"id": "cohere", "name": "Cohere Blog", "type": "feed", "url": "https://cohere.com/blog/rss.xml", "tier": 1, "limit": 6},
+    {"id": "google_research", "name": "Google Research Blog", "type": "feed", "url": "https://research.google/blog/rss/", "tier": 1, "limit": 8,
+     "keywords": ["AI", "model", "Gemini", "LLM", "language model", "machine learning", "transformer", "agent", "reasoning"]},
+    {"id": "xai_news", "name": "xAI News", "type": "links", "url": "https://x.ai/news", "include": "/news/", "tier": 1, "limit": 8},
+
+    {"id": "nist", "name": "NIST · AI 新闻", "type": "feed", "url": "https://www.nist.gov/news-events/news/rss", "tier": 3, "limit": 8,
+     "keywords": ["AI", "artificial intelligence", "machine learning", "language model"]},
+    {"id": "eu_digital", "name": "欧盟数字政策（AI）", "type": "feed", "url": "https://digital-strategy.ec.europa.eu/rss.xml", "tier": 3, "limit": 8,
+     "keywords": ["AI", "artificial intelligence", "GPAI", "language model"]},
+    {"id": "ars_ai", "name": "Ars Technica AI", "type": "feed", "url": "https://arstechnica.com/ai/feed/", "tier": 3, "limit": 8},
+
+    {"id": "anthropic_models", "name": "Anthropic 模型文档", "type": "page", "url": "https://docs.anthropic.com/en/docs/about-claude/models/overview", "mode": "text", "tier": 1},
+    {"id": "gemini_models", "name": "Gemini API 模型文档", "type": "page", "url": "https://ai.google.dev/gemini-api/docs/models", "mode": "text", "tier": 1},
+    {"id": "xai_api_docs", "name": "xAI API 模型文档", "type": "page", "url": "https://docs.x.ai/docs/models", "mode": "text", "tier": 1}
+  ],
+  "search": {
+    "source_id": "bing_global", "name": "Bing（国际版）主动搜索", "tier": 4, "per_query": 6, "at_utc_hours": [2],
+    "queries": ["LLM agent framework release", "open source LLM inference engine", "AI coding agent benchmark", "large language model release",
+                "Model Context Protocol new server", "AI chip accelerator launch", "embodied AI robot launch", "AI regulation policy"]
+  }
+}

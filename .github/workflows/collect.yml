@@ -1,0 +1,30 @@
+name: overseas-collect
+
+# Every 2 hours (UTC) plus manual runs. The job sits outside the mainland firewall, fetches what the server
+# cannot reach (sources.json), and posts one signed batch to the server's drop-box.
+on:
+  schedule:
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: overseas-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch sources and push the batch
+        env:
+          INGEST_URL: ${{ vars.INGEST_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+        run: python collect.py
