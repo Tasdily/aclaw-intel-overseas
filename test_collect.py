@@ -62,7 +62,8 @@ class RedditAndPapersTests(unittest.TestCase):
             with mock.patch.object(collect.time, "sleep"):
                 items = collect.fetch_source(source)
                 self.assertEqual(items[0]["url"], "https://ai.meta.com/blog/xyz/")
-                self.assertEqual(items[0]["score"], 0)                        # RSS carries no score
+                self.assertIsNone(items[0]["score"])                        # RSS carries no score, so the score filter steps aside
+                self.assertEqual(collect.apply_filters({"min_score": 25}, items), items)
                 source["url"] = "https://www.reddit.com/r/none/top.json"
                 with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
                     collect.fetch_source(source)

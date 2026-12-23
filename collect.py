@@ -331,7 +331,7 @@ def fetch_source(source: dict) -> list[dict]:
             if kind == "reddit":
                 if ".json" in url:
                     return parse_reddit(body, base=urllib.parse.urlsplit(url).scheme + "://" + urllib.parse.urlsplit(url).netloc)
-                return [dict(item, score=0) for item in parse_feed(body)]
+                return [dict(item, score=None) for item in parse_feed(body)]       # RSS carries no score: the score filter steps aside
             if kind == "hf_papers":
                 return parse_hf_papers(body)
             if kind == "links":
@@ -377,10 +377,11 @@ def apply_filters(source: dict, items: list[dict]) -> list[dict]:
         text = f"{item['title']} {item.get('snippet') or ''}".lower()
         if keywords and not any(k in text for k in keywords):
             continue
+        score = item.get("score")
+        if score is not None and int(score) < int(source.get("min_score") or 0):
+            continue
         if "/shorts/" in item["url"] or (exclude and exclude.search(f"{item['title']} {item.get('snippet') or ''}")):
             continue                                                   # YouTube Shorts and titled noise are not intelligence
-        if int(item.get("score") or 0) < int(source.get("min_score") or 0):
-            continue
         stamp = item.get("published_at")
         if stamp and max_age:
             moment = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()

@@ -103,24 +103,6 @@
       "limit": 8
     },
     {
-      "id": "importai",
-      "name": "Jack Clark · Import AI",
-      "type": "substack",
-      "url": "https://importai.substack.com/feed",
-      "tier": 3,
-      "max_age_hours": 168,
-      "limit": 3
-    },
-    {
-      "id": "thegradient",
-      "name": "The Gradient",
-      "type": "substack",
-      "url": "https://thegradientpub.substack.com/feed",
-      "tier": 3,
-      "max_age_hours": 336,
-      "limit": 3
-    },
-    {
       "id": "meta_ai",
       "name": "Meta AI Blog",
       "type": "feed",
