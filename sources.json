@@ -107,6 +107,7 @@
       "name": "Meta AI Blog",
       "type": "feed",
       "url": "https://ai.meta.com/blog/rss/",
+      "browser": true,
       "tier": 1,
       "max_age_hours": 168,
       "limit": 8

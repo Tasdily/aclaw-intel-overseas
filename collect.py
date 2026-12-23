@@ -317,10 +317,11 @@ def fetch_source(source: dict) -> list[dict]:
     headers = reddit_headers() if kind == "reddit" else {}
     if kind == "reddit" and headers:                       # with an app token the listing API is the better source (scores, comments)
         attempts = [source["url"], *attempts]
+    browser = bool(source.get("browser"))                 # some sites answer an unknown agent with an HTML page at HTTP 200: no 403, no retry
     for index, url in enumerate(attempts):
         if index:
             time.sleep(2)
-        status, body = http(url, accept=accept, headers=headers)
+        status, body = http(url, accept=accept, headers=headers, browser=browser)
         if status in (403, 429):                            # many sites turn an unknown agent away but serve a browser
             status, body = http(url, accept=accept, browser=True, headers=headers)
         if status != 200:
