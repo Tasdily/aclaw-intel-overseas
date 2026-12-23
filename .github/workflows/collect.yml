@@ -1,10 +1,11 @@
 name: overseas-collect
 
-# Every 2 hours (UTC) plus manual runs. The job sits outside the mainland firewall, fetches what the server
-# cannot reach (sources.json), and posts one signed batch to the server's drop-box.
+# Every 2 hours (UTC, at :37 — the start of an hour is the busiest moment for scheduled runs and GitHub
+# may drop queued ones there) plus manual runs. The job sits outside the mainland firewall, fetches what the
+# server cannot reach (sources.json), and posts one signed batch to the server's drop-box.
 on:
   schedule:
-    - cron: "0 */2 * * *"
+    - cron: "37 */2 * * *"
   workflow_dispatch:
 
 permissions:
