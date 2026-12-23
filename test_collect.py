@@ -83,31 +83,17 @@ class RedditAndPapersTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "no channel id"):
                 collect.fetch_source({"id": "yt", "type": "youtube", "url": "https://www.youtube.com/@nobody"})
 
-    def test_a_source_can_ask_for_the_browser_user_agent_from_the_first_attempt(self):
-        """ai.meta.com answers an unknown agent with an HTML page at HTTP 200, so the 403 retry never runs."""
-        source = {"id": "meta", "type": "feed", "url": "https://ai.meta.com/blog/rss/", "browser": True}
-        seen = []
-        def fake_http(url, **kwargs):
-            seen.append(kwargs.get("browser", False))
-            return (200, RSS) if kwargs.get("browser") else (200, b'<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>Meta AI</title></head><body><div id="root"></div></body></html>')
-        with mock.patch.object(collect, "http", fake_http):
-            self.assertEqual(collect.fetch_source(source)[0]["url"], "https://ai.meta.com/blog/xyz/")
-        self.assertEqual(seen, [True])
-        del source["browser"]
-        seen.clear()
-        with mock.patch.object(collect, "http", fake_http):
-            with self.assertRaisesRegex(RuntimeError, "not a feed"):
-                collect.fetch_source(source)
-        self.assertEqual(seen, [False])                        # a 200 with an HTML body is not retried as a browser
-
     def test_an_error_status_reports_what_the_page_says(self):
-        page = b"<html><body><h1>Bad request</h1><p>This feed moved to /blog/feed.xml</p></body></html>"
+        page = (b"<html><head><title>Error</title><style>html, body { color: #333; font-family: 'Tahoma' }</style>"
+                b"<script>window.x = 1 < 2;</script></head><body><h1>Bad request</h1><p>This feed moved to\n /blog/feed.xml</p></body></html>")
+        self.assertEqual(collect.page_text(page), "Error Bad request This feed moved to /blog/feed.xml")
+        self.assertEqual(collect.page_text(b""), "")
         with mock.patch.object(collect, "http", lambda url, **kw: (400, page)):
-            with self.assertRaisesRegex(RuntimeError, r"HTTP 400 from ai\.meta\.com: Bad request This feed moved to /blog/feed\.xml"):
-                collect.fetch_source({"id": "meta", "type": "feed", "url": "https://ai.meta.com/blog/rss/"})
+            with self.assertRaisesRegex(RuntimeError, r"HTTP 400 from b\.test: Error Bad request This feed moved to /blog/feed\.xml"):
+                collect.fetch_source({"id": "meta", "type": "feed", "url": "https://b.test/rss"})
         with mock.patch.object(collect, "http", lambda url, **kw: (403, b"")):
-            with self.assertRaisesRegex(RuntimeError, "HTTP 403 from ai\.meta\.com$"):
-                collect.fetch_source({"id": "meta", "type": "feed", "url": "https://ai.meta.com/blog/rss/"})
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403 from b\.test$"):
+                collect.fetch_source({"id": "meta", "type": "feed", "url": "https://b.test/rss"})
 
     def test_broken_feeds_are_repaired_before_parsing(self):
         broken = b'<?xml version="1.0"?><rss><channel><item><title>Research &amp; engineering: Q&amp;A &lt;b&gt;news&lt;/b&gt;</title><link>https://meta.test/a</link>' \

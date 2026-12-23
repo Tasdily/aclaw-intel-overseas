@@ -300,6 +300,12 @@ def channel_feed(handle_url: str) -> str:
 
 
 # ------------------------------------------------------------------ sources
+def page_text(body: bytes) -> str:
+    """The start of what an HTML page says, without its style sheet or scripts (for an error line)."""
+    html = re.sub(r"<(script|style)\b.*?</\1>", " ", body.decode("utf-8", "replace"), flags=re.S | re.I)
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())[:90]
+
+
 def fetch_source(source: dict) -> list[dict]:
     kind = source.get("type", "feed")
     attempts = [source["url"]]
@@ -317,16 +323,15 @@ def fetch_source(source: dict) -> list[dict]:
     headers = reddit_headers() if kind == "reddit" else {}
     if kind == "reddit" and headers:                       # with an app token the listing API is the better source (scores, comments)
         attempts = [source["url"], *attempts]
-    browser = bool(source.get("browser"))                 # some sites answer an unknown agent with an HTML page at HTTP 200: no 403, no retry
     for index, url in enumerate(attempts):
         if index:
             time.sleep(2)
-        status, body = http(url, accept=accept, headers=headers, browser=browser)
+        status, body = http(url, accept=accept, headers=headers)
         if status in (403, 429):                            # many sites turn an unknown agent away but serve a browser
             status, body = http(url, accept=accept, browser=True, headers=headers)
         if status != 200:
             last = f"HTTP {status} from {urllib.parse.urlsplit(url).netloc}"
-            hint = " ".join(re.sub(r"<[^>]+>", " ", body.decode("utf-8", "replace")).split())[:90]     # the error page often says why
+            hint = page_text(body)                          # the error page often says why
             last += f": {hint}" if hint else ""
             continue
         try:
