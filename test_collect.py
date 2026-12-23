@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import unittest
+import xml.etree.ElementTree as ET
 from unittest import mock
 
 import collect
@@ -56,15 +57,38 @@ class RedditAndPapersTests(unittest.TestCase):
 
     def test_reddit_falls_back_to_rss_when_the_json_is_refused(self):
         source = {"id": "r", "type": "reddit", "url": "https://www.reddit.com/r/LocalLLaMA/top.json?t=day&limit=60"}
-        answers = {source["url"]: (403, b"blocked"), "https://old.reddit.com/r/LocalLLaMA/top.json?t=day&limit=60": (403, b"blocked"),
-                   "https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day": (200, RSS)}
+        answers = {"https://www.reddit.com/r/LocalLLaMA/top/.rss?t=day": (429, b"slow down"), "https://old.reddit.com/r/LocalLLaMA/top/.rss?t=day": (200, RSS)}
         with mock.patch.object(collect, "http", lambda url, **kw: answers.get(url, (403, b"blocked"))):
-            items = collect.fetch_source(source)
-            self.assertEqual(items[0]["url"], "https://ai.meta.com/blog/xyz/")
-            self.assertEqual(items[0]["score"], 0)                        # RSS carries no score
-            source["url"] = "https://www.reddit.com/r/none/top.json"
-            with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
-                collect.fetch_source(source)
+            with mock.patch.object(collect.time, "sleep"):
+                items = collect.fetch_source(source)
+                self.assertEqual(items[0]["url"], "https://ai.meta.com/blog/xyz/")
+                self.assertEqual(items[0]["score"], 0)                        # RSS carries no score
+                source["url"] = "https://www.reddit.com/r/none/top.json"
+                with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+                    collect.fetch_source(source)
+
+    def test_a_channel_handle_resolves_to_the_video_feed(self):
+        page = b'<link rel="canonical" href="https://www.youtube.com/channel/UCbfYPyKQkL3_zq0kzBKHzCg"><script>{"channelId":"UCbfYPyKQkL3_zq0kzBKHzCg"}</script>'
+        calls = []
+        def fake_http(url, **kwargs):
+            calls.append((url, kwargs.get("browser", False)))
+            return (200, page) if "youtube.com/@" in url else (200, ATOM)
+        with mock.patch.object(collect, "http", fake_http):
+            found = collect.fetch_source({"id": "yt", "type": "youtube", "url": "https://www.youtube.com/@TwoMinutePapers"})
+        self.assertEqual(calls[0], ("https://www.youtube.com/@TwoMinutePapers", True))
+        self.assertEqual(calls[1][0], "https://www.youtube.com/feeds/videos.xml?channel_id=UCbfYPyKQkL3_zq0kzBKHzCg")
+        self.assertEqual(found[0]["title"], "Introducing Gemini Live")
+        with mock.patch.object(collect, "http", lambda url, **kw: (200, b"<html>no id here</html>")):
+            with self.assertRaisesRegex(RuntimeError, "no channel id"):
+                collect.fetch_source({"id": "yt", "type": "youtube", "url": "https://www.youtube.com/@nobody"})
+
+    def test_broken_feeds_are_repaired_before_parsing(self):
+        broken = b'<?xml version="1.0"?><rss><channel><item><title>Research &amp; engineering: Q&amp;A &lt;b&gt;news&lt;/b&gt;</title><link>https://meta.test/a</link>' \
+                 b'<description>five < 6 and a \x01 control char</description></item></channel></rss>'
+        with self.assertRaises(ET.ParseError):
+            ET.fromstring(broken)
+        items = collect.parse_feed(broken)
+        self.assertEqual((items[0]["title"], items[0]["url"]), ("Research & engineering: Q&A news", "https://meta.test/a"))
 
     def test_hf_papers(self):
         items = collect.parse_hf_papers(HF)

@@ -32,18 +32,29 @@ from html import unescape
 from html.parser import HTMLParser
 
 UA = "aclaw-intel-overseas/1.0 (tech-intel collector on GitHub Actions)"
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/126.0.0.0 Safari/537.36")
 NS = {"atom": "http://www.w3.org/2005/Atom", "dc": "http://purl.org/dc/elements/1.1/", "content": "http://purl.org/rss/1.0/modules/content/"}
 MAX_BODY = 8_000_000
 
 
 # ------------------------------------------------------------------ plumbing
-def http(url: str, timeout: int = 25, accept: str = "*/*") -> tuple[int, bytes]:
-    request = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"})
+def http(url: str, timeout: int = 25, accept: str = "*/*", browser: bool = False) -> tuple[int, bytes]:
+    request = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA if browser else UA, "Accept": accept, "Accept-Language": "en-US,en;q=0.9"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.status, response.read(MAX_BODY)
     except urllib.error.HTTPError as exc:                 # the body of an error page is still useful for the health line
         return exc.code, exc.read(200_000)
+
+
+def clean_xml(body: bytes) -> bytes:
+    """What broken feeds get wrong: control characters XML forbids, bare ampersands and a "<" that is not a tag."""
+    text = body.decode("utf-8", "replace")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
+    text = re.sub(r"&(?!(?:amp|lt|gt|quot|apos|#[0-9]+|#x[0-9a-fA-F]+);)", "&amp;", text)
+    text = re.sub(r"<(?![A-Za-z/!?])", "&lt;", text)
+    return text.encode("utf-8")
 
 
 def iso_utc(moment: datetime) -> str:
@@ -141,7 +152,10 @@ def links_of(markup: str) -> list[tuple[str, str]]:
 # ------------------------------------------------------------------ parsers
 def parse_feed(body: bytes) -> list[dict]:
     """RSS 2.0, RSS 1.0 or Atom -> items with url / title / snippet / author / published_at."""
-    root = ET.fromstring(body)
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError:
+        root = ET.fromstring(clean_xml(body))
     items = []
     for node in root.iter("item"):
         summary = node.findtext("description") or node.findtext("content:encoded", namespaces=NS) or ""
@@ -191,34 +205,60 @@ def parse_hf_papers(body: bytes) -> list[dict]:
     return items
 
 
+LINK_NOISE = re.compile(r"^(?:read (?:post|more|article)|learn more|see all|view all|details)\s*[:：]?\s*", re.I)
+
+
 def parse_links(body: bytes, base_url: str, include: str | None) -> list[dict]:
     """News-index pages: one item per link under the include pattern (title = the link text)."""
     pattern = re.compile(include) if include else None
     seen, items = set(), []
     for href, text in links_of(body.decode("utf-8", "replace")):
-        url = urllib.parse.urljoin(base_url, href)
-        if not url.startswith("http") or url.split("#")[0] in seen or len(text) < 6 or (pattern and not pattern.search(url)):
+        url = urllib.parse.urljoin(base_url, href or "").split("#")[0]
+        text = LINK_NOISE.sub("", text).strip()
+        if not url.startswith("http") or url in seen or len(text) < 6 or (pattern and not pattern.search(url)):
             continue
-        seen.add(url.split("#")[0])
-        items.append({"url": url.split("#")[0], "title": text[:300], "snippet": "", "author": None, "published_at": None})
+        if not (re.search(r"[A-Za-z]{3}", text) or re.search(r"[\u4e00-\u9fff]{2}", text)) or re.fullmatch(r"[\d\W]+", text):
+            continue                                        # counters, dates and icons are not headlines
+        seen.add(url)
+        items.append({"url": url, "title": text[:300], "snippet": "", "author": None, "published_at": None})
     return items
+
+
+def channel_feed(handle_url: str) -> str:
+    """A channel page (by handle) -> the channel's video feed URL."""
+    status, body = http(handle_url, browser=True)
+    if status != 200:
+        raise RuntimeError(f"HTTP {status} from www.youtube.com resolving {handle_url}")
+    html = body.decode("utf-8", "replace")
+    found = re.search(r'"channelId":"(UC[\w-]{22})"', html) or re.search(r"youtube\.com/channel/(UC[\w-]{22})", html)
+    if not found:
+        raise RuntimeError(f"no channel id on {handle_url}")
+    return f"https://www.youtube.com/feeds/videos.xml?channel_id={found.group(1)}"
 
 
 # ------------------------------------------------------------------ sources
 def fetch_source(source: dict) -> list[dict]:
     kind = source.get("type", "feed")
     attempts = [source["url"]]
-    if kind == "reddit":
-        attempts = [source["url"], source["url"].replace("://www.reddit.com", "://old.reddit.com"),
-                    re.sub(r"\.json\??.*$", "/.rss?t=day", source["url"])]
+    if kind == "youtube":
+        attempts = [channel_feed(source["url"])]
+    if kind == "reddit":                                    # the listing API is the strictest about datacenter IPs: RSS first
+        base = source["url"].split("/top")[0].rstrip("/")
+        old = base.replace("://www.reddit.com", "://old.reddit.com")
+        attempts = [f"{base}/top/.rss?t=day", f"{old}/top/.rss?t=day", source["url"], source["url"].replace("://www.reddit.com", "://old.reddit.com")]
     last = "no attempt"
+    accept = "application/json" if kind == "hf_papers" else "*/*"
     for index, url in enumerate(attempts):
-        status, body = http(url, accept="application/json" if kind == "hf_papers" else "*/*")
+        if index:
+            time.sleep(2)
+        status, body = http(url, accept=accept)
+        if status in (403, 429):                            # many sites turn an unknown agent away but serve a browser
+            status, body = http(url, accept=accept, browser=True)
         if status != 200:
             last = f"HTTP {status} from {urllib.parse.urlsplit(url).netloc}"
             continue
         try:
-            if kind == "feed":
+            if kind in ("feed", "youtube"):
                 return parse_feed(body)
             if kind == "reddit":
                 if url.endswith(".rss?t=day") or ".rss" in url:
@@ -281,7 +321,7 @@ def apply_filters(source: dict, items: list[dict]) -> list[dict]:
 def make_items(source: dict, found: list[dict]) -> list[dict]:
     out = []
     for item in found[: int(source.get("limit") or 25)]:
-        extra = {"kind": source.get("type", "feed")}
+        extra = {"kind": "feed" if source.get("type") == "youtube" else source.get("type", "feed")}
         for key in ("score", "comments", "flair", "discussion", "query", "engine"):
             if item.get(key) not in (None, ""):
                 extra[key] = item[key]
