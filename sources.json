@@ -273,19 +273,23 @@
       "action": "hot",
       "url": "https://www.v2ex.com/",
       "tier": 4,
-      "limit": 4,
+      "limit": 3,
       "keywords": [
-        "ai",
         "大模型",
         "llm",
         "gpt",
         "claude",
         "gemini",
-        "智能体",
         "openai",
         "deepseek",
-        "模型",
-        "推理"
+        "智能体",
+        "chatgpt",
+        "人工智能",
+        "模型推理",
+        "vllm",
+        "开源模型",
+        "qwen",
+        "kimi"
       ]
     }
   ],
