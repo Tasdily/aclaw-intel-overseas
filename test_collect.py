@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import os
 import unittest
 import xml.etree.ElementTree as ET
 from unittest import mock
@@ -202,6 +203,83 @@ class CollectAndPushTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "drop-box rejected"):
                     collect.push("http://server/ui/ingest/overseas", "secret", no_search, attempts=2)
 
+
+
+class AgentReachTests(unittest.TestCase):
+    ANSWER = {"ok": True, "backend": "bili-cli", "items": [
+        {"title": "GPT-6.3 发布解读", "url": "https://www.bilibili.com/video/BV1", "author": "u", "published_at": "", "text": " first\n para ", "raw": {"x": 1}},
+        {"title": "No url", "url": None},
+        {"title": "ab", "url": "https://www.bilibili.com/video/BV3"},
+        {"title": "GPT-6.3 发布解读", "url": "https://www.bilibili.com/video/BV1"},
+        {"title": "A V2EX thread", "url": "https://www.v2ex.com/t/1", "author": "v", "published_at": "2026-12-23T05:42:51Z", "text": "body"}]}
+
+    def test_items_come_from_the_json_answer_and_search_results_arrive_undated(self):
+        with mock.patch.object(collect, "reach", return_value=self.ANSWER) as call:
+            found = collect.fetch_agent_reach({"id": "s", "channel": "bilibili", "action": "search", "queries": ["大模型"]})
+        call.assert_called_once_with("bilibili", "search", "大模型")
+        self.assertEqual([(f["url"], f["published_at"], f["engine"], f["query"]) for f in found],
+                         [("https://www.bilibili.com/video/BV1", None, "agent-reach/bili-cli", "大模型"), ("https://www.v2ex.com/t/1", "2026-12-23T05:42:51Z", "agent-reach/bili-cli", "大模型")])
+        self.assertEqual(found[0]["snippet"], "first para")                         # the raw field never travels
+        self.assertNotIn("raw", found[0])
+
+    def test_one_call_per_query_and_a_refusal_names_the_channel(self):
+        with mock.patch.object(collect, "reach", return_value={"ok": True, "items": []}) as call, mock.patch.object(collect.time, "sleep"):
+            collect.fetch_agent_reach({"id": "v", "channel": "v2ex", "queries": []})
+            self.assertEqual(call.call_args_list, [mock.call("v2ex", "search")])     # no action given: search
+            collect.fetch_agent_reach({"id": "v", "channel": "v2ex", "action": "hot"})
+            self.assertEqual(call.call_args_list[-1], mock.call("v2ex", "hot"))
+        refused = {"ok": False, "error": {"code": "UPSTREAM_BROKEN", "message": "the Agent Reach browser did not open"},
+                   "meta": {"attempts": [{"backend": "opencli", "result": "UPSTREAM_BROKEN"}]}}
+        with mock.patch.object(collect, "reach", return_value=refused):
+            with self.assertRaises(RuntimeError) as caught:
+                collect.fetch_agent_reach({"id": "r", "channel": "twitter", "action": "search", "queries": ["LLM"]})
+        self.assertEqual(str(caught.exception), "agent-reach twitter search LLM: the Agent Reach browser did not open")
+
+    def test_the_tool_output_is_parsed_and_a_missing_tool_is_named(self):
+        with mock.patch.object(collect.subprocess, "run", return_value=mock.Mock(stdout="noise\n{\"ok\": true, \"items\": []}\n", stderr="")) as run:
+            self.assertEqual(collect.reach("youtube", "search", "LLM"), {"ok": True, "items": []})
+            run.assert_called_once_with(["agent-reach", "youtube", "search", "LLM"], capture_output=True, text=True, encoding="utf-8", timeout=120)
+        with mock.patch.object(collect.subprocess, "run", return_value=mock.Mock(stdout="", stderr="usage: ...")):
+            with self.assertRaisesRegex(RuntimeError, "printed no JSON: usage"):
+                collect.reach("v2ex", "hot")
+        with mock.patch.object(collect.subprocess, "run", side_effect=FileNotFoundError()):
+            with self.assertRaisesRegex(RuntimeError, "not installed on this node"):
+                collect.reach("v2ex", "hot")
+        with mock.patch.object(collect.subprocess, "run", side_effect=collect.subprocess.TimeoutExpired("agent-reach", 120)):
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                collect.reach("v2ex", "hot")
+
+    def test_filters_and_the_batch_shape(self):
+        source = {"id": "bilibili_search", "name": "B 站", "type": "agent_reach", "channel": "bilibili", "url": "https://search.bilibili.com/", "tier": 4,
+                  "queries": ["大模型"], "limit": 1, "keywords": ["模型"], "exclude": "教程|训练营"}
+        items = [{"url": "https://www.bilibili.com/video/BV1", "title": "大模型发布解读", "text": "", "query": "大模型", "engine": "agent-reach/bili-cli"},
+                 {"url": "https://www.bilibili.com/video/BV2", "title": "大模型训练营", "text": "", "query": "大模型"},
+                 {"url": "https://www.bilibili.com/video/BV3", "title": "周末去哪玩", "text": "", "query": "大模型"}]
+        kept = collect.apply_filters(source, items)
+        self.assertEqual([i["url"] for i in kept], ["https://www.bilibili.com/video/BV1"])
+        batch = collect.make_items(source, kept)[0]
+        self.assertEqual((batch["source"], batch["source_url"], batch["tier"], batch["extra"]),
+                         ("bilibili_search", "https://search.bilibili.com/", 4, {"kind": "agent_reach", "query": "大模型", "engine": "agent-reach/bili-cli"}))
+
+    def test_a_failing_agent_reach_source_only_fails_its_own_row(self):
+        config = {"sources": [
+            {"id": "v2ex_hot", "name": "V2EX", "type": "agent_reach", "channel": "v2ex", "action": "hot", "url": "https://www.v2ex.com/", "tier": 4},
+            {"id": "ok_feed", "name": "Feed", "type": "feed", "url": "https://x.test/feed", "tier": 1}]}
+        with mock.patch.object(collect, "reach", side_effect=RuntimeError("agent-reach is not installed on this node")), mock.patch.object(collect, "http", return_value=(200, RSS)):
+            result = collect.collect(config, now_hour=0)                                  # the real dispatch: the tool is missing, the feed is served
+        self.assertEqual([h["id"] for h in result["health"]], ["v2ex_hot", "ok_feed"])
+        self.assertEqual((result["health"][0]["ok"], result["health"][0]["error"]), (False, "RuntimeError: agent-reach is not installed on this node"))
+        self.assertEqual((result["health"][1]["ok"], len(result["items"])), (True, 1))
+
+    def test_the_three_sources_are_declared_with_filters(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sources.json"), encoding="utf-8") as handle:
+            sources = {s["id"]: s for s in json.load(handle)["sources"]}
+        for name, channel in (("bilibili_search", "bilibili"), ("youtube_search", "youtube"), ("v2ex_hot", "v2ex")):
+            self.assertEqual((sources[name]["type"], sources[name]["channel"], sources[name]["tier"]), ("agent_reach", channel, 4))
+            self.assertTrue(sources[name]["keywords"])
+            self.assertLessEqual(sources[name]["limit"], 6)
+        self.assertEqual(sources["v2ex_hot"]["action"], "hot")
+        self.assertTrue(all(sources[name].get("queries") and sources[name].get("exclude") for name in ("bilibili_search", "youtube_search")))
 
 if __name__ == "__main__":
     unittest.main()

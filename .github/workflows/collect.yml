@@ -24,6 +24,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install Agent Reach (a pinned release; its read-only channels that need no login)
+        continue-on-error: true     # without it the batch still goes out: the Agent Reach sources report it in their health row
+        run: |
+          command -v uv >/dev/null 2>&1 || pip install uv
+          uv tool install https://github.com/Panniantong/Agent-Reach/releases/download/v1.6.3/agent-reach.zip
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Turn on Agent Reach's default channels
+        continue-on-error: true
+        run: |
+          timeout 240 "$HOME/.local/bin/agent-reach" setup 2>&1 | head -c 1500 || true
       - name: Fetch sources and push the batch
         env:
           INGEST_URL: ${{ vars.INGEST_URL }}

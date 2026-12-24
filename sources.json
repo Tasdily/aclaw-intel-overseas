@@ -1,5 +1,5 @@
 {
-  "_comment": "Sources the mainland server cannot reach. type: feed (RSS/Atom) | youtube (channel handle -> video feed) | reddit (needs REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET: listing JSON with scores; without them RSS is tried) | hf_papers | links (news index) | page (relayed to the server's page-change sentinel). tier: 1 official, 2 papers/open source, 3 media, 4 community.",
+  "_comment": "Sources the mainland server cannot reach. type: feed (RSS/Atom) | youtube (channel handle -> video feed) | reddit (needs REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET: listing JSON with scores; without them RSS is tried) | hf_papers | links (news index) | page (relayed to the server's page-change sentinel) | agent_reach (a read-only Agent Reach command on the node: channel + action [+ queries]; needs no login). tier: 1 official, 2 papers/open source, 3 media, 4 community.",
   "sources": [
     {
       "id": "reddit_localllama",
@@ -204,6 +204,89 @@
       "tier": 3,
       "max_age_hours": 336,
       "limit": 3
+    },
+    {
+      "id": "bilibili_search",
+      "name": "B 站 AI 技术视频（Agent Reach 搜索）",
+      "type": "agent_reach",
+      "channel": "bilibili",
+      "action": "search",
+      "url": "https://search.bilibili.com/",
+      "tier": 4,
+      "queries": [
+        "大模型 发布",
+        "开源大模型",
+        "AI Agent 框架",
+        "大模型 推理 显存",
+        "具身智能 机器人"
+      ],
+      "limit": 6,
+      "keywords": [
+        "模型",
+        "智能体",
+        "大模型",
+        "ai",
+        "gpt",
+        "llm",
+        "agent",
+        "机器人",
+        "推理",
+        "开源"
+      ],
+      "exclude": "教程|课程|全套|零基础|入门|白嫖|网课|培训|训练营|公开课|从零|学会|带你|手把手|up主|一对一|简历|面试|编程|程序员|优惠券|低价"
+    },
+    {
+      "id": "youtube_search",
+      "name": "YouTube AI 技术视频（Agent Reach 搜索）",
+      "type": "agent_reach",
+      "channel": "youtube",
+      "action": "search",
+      "url": "https://www.youtube.com/",
+      "tier": 4,
+      "queries": [
+        "LLM release",
+        "open weights model release",
+        "AI agent framework",
+        "LLM inference engine"
+      ],
+      "limit": 6,
+      "keywords": [
+        "llm",
+        "model",
+        "agent",
+        "inference",
+        "gpt",
+        "gemini",
+        "claude",
+        "deepseek",
+        "qwen",
+        "open weights",
+        "open-source"
+      ],
+      "exclude": "tutorial|course|learn |beginner|roadmap|top \\d|explained in \\d|hours|free |lesson|class"
+    },
+    {
+      "id": "v2ex_hot",
+      "name": "V2EX 热议（Agent Reach，只取 AI 相关）",
+      "type": "agent_reach",
+      "channel": "v2ex",
+      "action": "hot",
+      "url": "https://www.v2ex.com/",
+      "tier": 4,
+      "limit": 4,
+      "keywords": [
+        "ai",
+        "大模型",
+        "llm",
+        "gpt",
+        "claude",
+        "gemini",
+        "智能体",
+        "openai",
+        "deepseek",
+        "模型",
+        "推理"
+      ]
     }
   ],
   "search": {

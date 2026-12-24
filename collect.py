@@ -21,6 +21,7 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
@@ -308,6 +309,8 @@ def page_text(body: bytes) -> str:
 
 def fetch_source(source: dict) -> list[dict]:
     kind = source.get("type", "feed")
+    if kind == "agent_reach":                              # a CLI on the node answers instead of a URL
+        return fetch_agent_reach(source)
     attempts = [source["url"]]
     if kind == "youtube":
         attempts = [channel_feed(source["url"])]
@@ -355,6 +358,48 @@ def fetch_source(source: dict) -> list[dict]:
         except (ValueError, KeyError, ET.ParseError) as exc:
             last = f"cannot parse ({type(exc).__name__}: {str(exc)[:80]})"
     raise RuntimeError(last)
+
+
+# ------------------------------------------------------------------ Agent Reach (reads only, channels that need no login)
+REACH = "agent-reach"
+
+
+def reach(channel: str, *args: str, timeout: int = 120) -> dict:
+    """One Agent Reach command and the JSON object it prints (one per call). The tool searches and reads; it never posts."""
+    label = f"{REACH} {channel} {' '.join(args)[:40]}".rstrip()
+    try:
+        done = subprocess.run([REACH, channel, *args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+    except FileNotFoundError:
+        raise RuntimeError(f"{REACH} is not installed on this node") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{label} timed out") from None
+    start = done.stdout.find("{")
+    if start < 0:
+        raise RuntimeError(f"{label} printed no JSON: {' '.join(done.stderr.split())[:120]}")
+    return json.loads(done.stdout[start:])
+
+
+def fetch_agent_reach(source: dict) -> list[dict]:
+    """Channel + action from sources.json: bilibili / youtube `search` over `queries`, or v2ex `hot`.
+    Bilibili and YouTube search results carry no publish date, so they arrive undated (first seen = now)."""
+    channel, action = source["channel"], source.get("action", "search")
+    found, seen = [], set()
+    for query in source.get("queries") or [None]:
+        answer = reach(channel, action, *([query] if query else []))
+        if not answer.get("ok"):
+            attempts = " / ".join(f"{step.get('backend')}: {step.get('result')}" for step in (answer.get("meta") or {}).get("attempts") or [])
+            reason = (answer.get("error") or {}).get("message") or attempts or "no answer"
+            raise RuntimeError(f"{REACH} {channel} {action}{(' ' + query) if query else ''}: {reason}"[:200])
+        for raw in answer.get("items") or []:
+            url, title = str(raw.get("url") or ""), " ".join(str(raw.get("title") or "").split())
+            if not url.startswith("http") or len(title) < 4 or url in seen:
+                continue
+            seen.add(url)
+            stamp = raw.get("published_at") or raw.get("published")
+            found.append({"url": url, "title": title[:300], "snippet": " ".join(str(raw.get("text") or "").split())[:700], "author": raw.get("author"),
+                          "published_at": parse_time(stamp) if stamp else None, "query": query, "engine": f"{REACH}/{answer.get('backend')}"})
+        time.sleep(1)                                                   # one call after another, never in parallel
+    return found
 
 
 def parse_page(body: bytes, base_url: str) -> tuple[str, list[str], list[tuple[str, str]]]:
