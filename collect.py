@@ -474,7 +474,8 @@ def collect(config: dict, now_hour: int | None = None) -> dict:
         except Exception as exc:  # noqa: BLE001 - one broken feed must not stop the batch
             health.append(dict(base, ok=False, error=f"{type(exc).__name__}: {str(exc)[:160]}"[:200]))
     search = config.get("search") or {}
-    if search.get("queries") and (now_hour is None or now_hour in (search.get("at_utc_hours") or [2])):
+    hours = search.get("at_utc_hours") or [2]
+    if search.get("queries") and (now_hour is None or now_hour in hours):
         for query in search["queries"]:
             source = {"id": search.get("source_id", "bing_global"), "name": search.get("name", "Bing（国际版）主动搜索"), "url": "", "tier": search.get("tier", 4),
                       "type": "feed", "limit": search.get("per_query", 6), "max_age_hours": 0}
@@ -490,6 +491,10 @@ def collect(config: dict, now_hour: int | None = None) -> dict:
             except Exception as exc:  # noqa: BLE001
                 health.append({"id": source["id"], "name": source["name"], "url": "", "tier": source["tier"], "ok": False, "query": query,
                                "error": f"{type(exc).__name__}: {str(exc)[:160]}"[:200]})
+    elif search.get("queries"):
+        # not its hour: the batch still names the search, or the server takes it for dropped and switches it off until the next run
+        health.append({"id": search.get("source_id", "bing_global"), "name": search.get("name", "Bing（国际版）主动搜索"), "url": "", "tier": search.get("tier", 4),
+                       "type": "feed", "ok": True, "count": 0, "skipped": "not its hour (runs at %s UTC)" % "/".join(str(h) for h in hours)})
     return {"meta": {"node": "github-actions", "run_at": iso_utc(datetime.now(timezone.utc)), "sources": len(health)},
             "items": items, "health": health}
 
@@ -523,9 +528,10 @@ def summary_markdown(result: dict) -> str:
     lines = [f"# overseas collect {result['meta']['run_at']}", "", f"{len(result['items'])} items from {len(result['health'])} sources", "",
              "| source | status | items | note |", "|---|---|---|---|"]
     for row in result["health"]:
-        note = row.get("error") or (f"{row['seconds']}s" if "seconds" in row else "") or ""
+        note = row.get("error") or row.get("skipped") or (f"{row['seconds']}s" if "seconds" in row else "") or ""
         query = f" `{row['query']}`" if row.get("query") else ""
-        lines.append(f"| {row['id']}{query} | {'ok' if row['ok'] else 'FAILED'} | {row.get('count', '') if row['ok'] else ''} | {note.replace('|', '/')} |")
+        ran = "skipped" if row.get("skipped") else "ok"
+        lines.append(f"| {row['id']}{query} | {ran if row['ok'] else 'FAILED'} | {row.get('count', '') if row['ok'] and not row.get('skipped') else ''} | {note.replace('|', '/')} |")
     return "\n".join(lines) + "\n"
 
 

@@ -186,7 +186,11 @@ class CollectAndPushTests(unittest.TestCase):
         with mock.patch.object(collect, "http", fake_http):
             no_search = collect.collect(config, now_hour=3)
             with_search = collect.collect(config, now_hour=2)
-        self.assertEqual([h["id"] for h in no_search["health"]], ["ok_feed", "down"])
+        self.assertEqual([h["id"] for h in no_search["health"]], ["ok_feed", "down", "bing_global"])    # outside its hour the search is named, not run
+        skipped = no_search["health"][2]
+        self.assertEqual((skipped["ok"], skipped["count"], "not its hour" in skipped["skipped"]), (True, 0, True))
+        self.assertEqual([h["id"] for h in with_search["health"]], ["ok_feed", "down", "bing_global"])
+        self.assertIn("| bing_global | skipped |", collect.summary_markdown(no_search))
         self.assertEqual((no_search["health"][0]["ok"], no_search["health"][0]["count"], no_search["health"][0]["name"]), (True, 1, "OK"))
         self.assertEqual((no_search["health"][1]["ok"], no_search["health"][1]["error"]), (False, "RuntimeError: HTTP 503 from b.test: down"))
         self.assertEqual(len(no_search["items"]), 1)
