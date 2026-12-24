@@ -2,6 +2,7 @@ name: reach-probe
 # One-off diagnostic: which Agent-Reach channels can be read from this runner without a login.
 # Started by hand only (workflow_dispatch). Installs Agent Reach from its official GitHub release
 # (its README warns that the PyPI package of the same name is a different project).
+# Nothing here posts anywhere; the tool is read-only.
 on:
   workflow_dispatch:
 permissions:
@@ -9,7 +10,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - name: Install Agent Reach
         run: |
@@ -17,23 +18,58 @@ jobs:
           uv tool install https://github.com/Panniantong/Agent-Reach/releases/latest/download/agent-reach.zip
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/agent-reach" version 2>&1 | head -c 600
+      - name: One compact line per answer (the tool prints JSON; the raw output is too long for a log)
+        run: |
+          cat > /tmp/sum.py <<'PY'
+          import json, sys
+          raw = sys.stdin.read()
+          try:
+              d = json.loads(raw)
+          except ValueError:
+              print("  not JSON: " + raw[:400].replace("\n", " "))
+              sys.exit(0)
+          if "channels" in d:
+              for ch in d["channels"]:
+                  acts = ", ".join(a["name"] + ("*" if ch.get("login") else "") for a in ch.get("actions") or [])
+                  print("  %-13s level=%-12s login=%-6s actions: %s" % (ch["name"], ch.get("level"), ch.get("login"), acts))
+              print("  read command:", d.get("commands", {}).get("read"))
+              sys.exit(0)
+          if d.get("action") == "setup":
+              r = d.get("result") or {}
+              print("  user_actions:", r.get("user_actions"))
+              for ch in r.get("default_channels") or []:
+                  print("  default channel %-10s ok=%s tools=%s %s" % (ch.get("channel"), ch.get("ok"), [t.get("tool") for t in ch.get("tools") or []], ch.get("error") or ""))
+              sys.exit(0)
+          items = d.get("items") or []
+          meta = d.get("meta") or {}
+          print("  ok=%s backend=%s items=%s elapsed_ms=%s" % (d.get("ok"), d.get("backend"), len(items), meta.get("elapsed_ms")))
+          for it in items[:3]:
+              print("   - %s | %s | %s | %s" % ((it.get("title") or "")[:90], it.get("url"), it.get("published_at") or it.get("published") or "", it.get("author")))
+          if items:
+              print("  item fields: %s" % sorted(items[0]))
+          other = {k: v for k, v in d.items() if k not in ("items", "meta", "error", "ok", "backend", "action", "channel", "schema_version")}
+          if other:
+              print("  other: %s" % json.dumps(other, ensure_ascii=False)[:500])
+          if d.get("error"):
+              print("  error: %s" % json.dumps(d["error"], ensure_ascii=False)[:800])
+          for a in meta.get("attempts") or []:
+              print("  attempt: %s %s %s" % (a.get("backend"), a.get("result"), (a.get("message") or "")[:300]))
+          PY
       - name: Setup (default channels; nobody can log in here)
         run: |
-          timeout 240 "$HOME/.local/bin/agent-reach" setup 2>&1 | head -c 3000 || true
+          timeout 240 "$HOME/.local/bin/agent-reach" setup 2>&1 | python3 /tmp/sum.py || true
       - name: Channels
         run: |
-          "$HOME/.local/bin/agent-reach" channels 2>&1 | head -c 6000 || true
+          "$HOME/.local/bin/agent-reach" channels 2>&1 | python3 /tmp/sum.py || true
       - name: Reads that need no login
         run: |
-          for cmd in "bilibili search 大模型" "youtube search LLM agent" "v2ex hot" "github search coding agent" "web search GLM-5.4 open weights"; do
+          for cmd in "bilibili search 大模型" "bilibili hot" "youtube search LLM agent" "v2ex hot" "github search coding agent" "web search GLM-5.4 open weights" "web read https://github.com/Panniantong/Agent-Reach"; do
             echo "=== agent-reach $cmd"
-            timeout 120 "$HOME/.local/bin/agent-reach" $cmd 2>&1 | head -c 1800 || true
-            echo
+            timeout 120 "$HOME/.local/bin/agent-reach" $cmd 2>&1 | python3 /tmp/sum.py || true
           done
       - name: Channels that need a login (expected to say how to log in)
         run: |
-          for cmd in "reddit search localllama" "twitter search open weights LLM"; do
+          for cmd in "reddit search localllama" "twitter search open weights LLM" "xiaohongshu search 大模型"; do
             echo "=== agent-reach $cmd"
-            timeout 60 "$HOME/.local/bin/agent-reach" $cmd 2>&1 | head -c 900 || true
-            echo
+            timeout 90 "$HOME/.local/bin/agent-reach" $cmd 2>&1 | python3 /tmp/sum.py || true
           done
