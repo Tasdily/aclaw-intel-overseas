@@ -1,0 +1,37 @@
+name: reach-probe
+# One-off diagnostic: which Agent-Reach channels can be read from this runner without a login.
+# Started by hand only (workflow_dispatch). Installs Agent Reach from its official GitHub release
+# (its README warns that the PyPI package of the same name is a different project).
+on:
+  workflow_dispatch:
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Install Agent Reach
+        run: |
+          command -v uv >/dev/null 2>&1 || pip install uv
+          uv tool install https://github.com/Panniantong/Agent-Reach/releases/latest/download/agent-reach.zip
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/agent-reach" version 2>&1 | head -c 600
+      - name: Setup (default channels; nobody can log in here)
+        run: |
+          timeout 240 "$HOME/.local/bin/agent-reach" setup 2>&1 | head -c 3000 || true
+      - name: Channels
+        run: "$HOME/.local/bin/agent-reach" channels 2>&1 | head -c 6000 || true
+      - name: Reads that need no login
+        run: |
+          for cmd in "bilibili search 大模型" "youtube search LLM agent" "v2ex hot" "github search coding agent" "web search GLM-5.4 open weights"; do
+            echo "=== agent-reach $cmd"
+            timeout 120 "$HOME/.local/bin/agent-reach" $cmd 2>&1 | head -c 1800 || true
+            echo
+          done
+      - name: Channels that need a login (expected to say how to log in)
+        run: |
+          for cmd in "reddit search localllama" "twitter search open weights LLM"; do
+            echo "=== agent-reach $cmd"
+            timeout 60 "$HOME/.local/bin/agent-reach" $cmd 2>&1 | head -c 900 || true
+            echo
+          done
