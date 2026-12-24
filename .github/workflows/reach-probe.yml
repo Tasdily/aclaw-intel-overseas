@@ -21,7 +21,8 @@ jobs:
         run: |
           timeout 240 "$HOME/.local/bin/agent-reach" setup 2>&1 | head -c 3000 || true
       - name: Channels
-        run: "$HOME/.local/bin/agent-reach" channels 2>&1 | head -c 6000 || true
+        run: |
+          "$HOME/.local/bin/agent-reach" channels 2>&1 | head -c 6000 || true
       - name: Reads that need no login
         run: |
           for cmd in "bilibili search 大模型" "youtube search LLM agent" "v2ex hot" "github search coding agent" "web search GLM-5.4 open weights"; do
