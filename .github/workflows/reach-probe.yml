@@ -4,7 +4,8 @@ name: reach-probe
 # (its README warns that the PyPI package of the same name is a different project).
 on:
   workflow_dispatch:
-permissions: {}
+permissions:
+  contents: read
 jobs:
   probe:
     runs-on: ubuntu-latest
