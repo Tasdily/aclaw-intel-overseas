@@ -1,18 +1,18 @@
 name: overseas-collect
 
-# Twelve slots a day (UTC, even hours at :37 — the start of an hour is the busiest moment for scheduled runs and
-# GitHub may drop queued ones there) plus manual runs. GitHub's schedule is best effort: one to four of the twelve
-# arrived each day on 2026-12-25..27, up to two hours late. A denser clock with the job skipping itself was tried on
-# 12-27 and taken back the same evening: the job cannot write the variable that would tell the next run when it is due
-# (a workflow's own token may not write repository variables), a run that starts a runner only to exit costs a billed
-# minute, and the account is on the free plan — 2,000 Actions minutes a month, 1,904 of them used by 12-27, mostly by
-# another repository. Until the node is triggered on purpose (a fine-grained token, on the server or in a repository
-# secret) this is the cadence: irregular, and the server flags the node only after twelve quiet hours.
+# About every two hours, kept by the node itself. GitHub's schedule is best effort — with a 2-hourly cron only one
+# to four of the twelve daily slots arrived on 2026-12-25..27, each up to two hours late — so the clock now ticks
+# every fifteen minutes (UTC, off the busy full and half hours) and the job decides whether a real collection is due:
+# the time of the last one is kept in the repository's Actions cache, and a run that comes less than COOLDOWN_SECONDS
+# after it stops after about ten seconds. Minutes are free: the repository is public since 2026-12-27. A run whose
+# push failed is due again after half an hour. A manual run always collects.
+# In a public repository GitHub turns a schedule off after sixty days without a commit, so a real collection on the
+# first and the fifteenth of a month also leaves a small commit (KEEPALIVE).
 # The job sits outside the mainland firewall, fetches what the server cannot reach (sources.json), and posts one
 # signed batch to the server's drop-box.
 on:
   schedule:
-    - cron: "37 */2 * * *"
+    - cron: "8,23,38,53 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -22,30 +22,95 @@ concurrency:
   group: overseas-collect
   cancel-in-progress: false
 
+env:
+  GH_TOKEN: ${{ github.token }}
+  COOLDOWN_SECONDS: "6000"     # a real collection once this long after the previous one (about every two hours)
+  # days of the month (UTC, separated by spaces) on which a real collection also leaves the keepalive commit; a
+  # repository variable of the same name overrides it, which is how this path was tested on a day that is not one
+  KEEPALIVE_DAYS: ${{ vars.KEEPALIVE_DAYS || '01 15' }}
+
 jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    outputs:
+      pushed: ${{ steps.fetch.outcome }}
+      keepalive: ${{ steps.note.outputs.keepalive }}
     steps:
+      - name: The time of the last real collection (kept in the Actions cache; nothing there yet means never)
+        uses: actions/cache/restore@v4
+        with:
+          key: node-last-run-${{ github.run_id }}     # never matches on purpose: the prefix below finds the newest entry
+          restore-keys: node-last-run-
+          path: .node-last-run
+      - name: Is a real collection due?
+        id: gate
+        run: |
+          now=$(date +%s)
+          last=$(cat .node-last-run/last-run 2>/dev/null || echo 0)
+          case "$last" in ''|*[!0-9]*) last=0;; esac                      # a damaged stamp counts as "never"
+          if [ "$last" -gt "$((now + 3600))" ]; then last=0; fi           # so does one from the future
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then last=0; fi
+          age=$((now - last))
+          echo "last real collection: ${age}s ago (due after ${COOLDOWN_SECONDS}s)"
+          if [ "$age" -ge "$COOLDOWN_SECONDS" ]; then echo "due=yes" >> "$GITHUB_OUTPUT"; else echo "due=no" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
+        if: steps.gate.outputs.due == 'yes'
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.due == 'yes'
         with:
           python-version: "3.12"
       - name: Install Agent Reach (a pinned release; its read-only channels that need no login)
+        if: steps.gate.outputs.due == 'yes'
         continue-on-error: true     # without it the batch still goes out: the Agent Reach sources report it in their health row
         run: |
           command -v uv >/dev/null 2>&1 || pip install uv
           uv tool install https://github.com/Panniantong/Agent-Reach/releases/download/v1.6.3/agent-reach.zip
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Turn on Agent Reach's default channels
+        if: steps.gate.outputs.due == 'yes'
         continue-on-error: true
         run: |
           timeout 240 "$HOME/.local/bin/agent-reach" setup 2>&1 | head -c 1500 || true
       - name: Fetch sources and push the batch
+        id: fetch
+        if: steps.gate.outputs.due == 'yes'
         env:
-          INGEST_URL: ${{ vars.INGEST_URL }}
+          INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
           # optional: a free Reddit "script" app (https://www.reddit.com/prefs/apps); without it the Reddit feeds stay failed
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
         run: python collect.py
+      - name: Note the time of this collection (a failed push is due again after half an hour) and whether the schedule needs a commit
+        id: note
+        if: ${{ !cancelled() && steps.gate.outputs.due == 'yes' }}
+        run: |
+          mkdir -p .node-last-run
+          if [ "${{ steps.fetch.outcome }}" = "success" ]; then
+            date +%s > .node-last-run/last-run
+          else
+            echo $(( $(date +%s) - COOLDOWN_SECONDS + 1800 )) > .node-last-run/last-run
+          fi
+          case " $KEEPALIVE_DAYS " in *" $(date -u +%d) "*) echo "keepalive=yes" >> "$GITHUB_OUTPUT";; esac
+      - name: Keep it for the next runs
+        if: ${{ !cancelled() && steps.gate.outputs.due == 'yes' }}
+        uses: actions/cache/save@v4
+        with:
+          key: node-last-run-${{ github.run_id }}
+          path: .node-last-run
+
+  keepalive:
+    needs: collect
+    if: needs.collect.outputs.keepalive == 'yes' && needs.collect.outputs.pushed == 'success'
+    permissions:
+      contents: write          # only this job, only twice a month: the workflow is started by the schedule or by hand
+    runs-on: ubuntu-latest
+    steps:
+      - name: Leave a small commit so that GitHub keeps the schedule on
+        run: |
+          content=$(printf 'last real collection: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" | base64 -w0)
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/contents/KEEPALIVE" --jq .sha 2>/dev/null || true)
+          args=(--method PUT "repos/$GITHUB_REPOSITORY/contents/KEEPALIVE" -f message="keepalive: the schedule stays on" -f content="$content")
+          [ -n "$sha" ] && args+=(-f sha="$sha")
+          gh api "${args[@]}" --silent || echo "the keepalive commit did not go through; the next one is due in two weeks"

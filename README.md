@@ -2,7 +2,7 @@
 
 aClaw 技术情报平台（服务器在国内）自己连不上的信源，由这个仓库在 GitHub Actions 上（境外）定时抓取，再整批推回服务器的情报库。
 
-- **频率**：配置是每 2 小时一次（UTC 偶数点的第 37 分，避开 Actions 定时任务最拥挤的整点），也可在 Actions 页面手动运行。GitHub 的定时是尽力而为——12-25 到 12-27 实测，一天 12 个时段里只送达 1～4 次，延迟 5 分钟到 2 小时不等。服务器超过 12 小时没收到批次才记为故障，并在群里提醒（24 小时内最多一条）。想让它准时，需要一个只对本仓库有 Actions 读写权限的细粒度令牌来按点触发（放在服务器上或本仓库的 Secret 里）；另外这个账号是免费套餐，每月 2000 分钟 Actions 额度，节点每运行一次约 2 分钟。
+- **频率**：约每 2 小时真正采集一次，由节点自己把关。GitHub 的定时是尽力而为（12-25 到 12-27 实测：按 2 小时配的定时，一天 12 个时段只送达 1～4 次，延迟 5 分钟到 2 小时），所以时钟改成每 15 分钟响一次（UTC 的 :08 / :23 / :38 / :53，避开最拥挤的整点和半点），每次运行先看"上一次真实采集"距今多久——不满 100 分钟就结束，这种运行只占十来秒。上次采集的时间存在仓库的 Actions 缓存里；推送失败的运行 30 分钟后再试；在 Actions 页面手动运行则一律采集。服务器超过 12 小时没收到批次才记为故障，并在群里提醒（24 小时内最多一条）。本仓库是公开的（2026-12-27 起），公开仓库的 Actions 分钟数不计费；另外公开仓库连续 60 天没有提交会被 GitHub 停掉定时，所以每月 1 日、15 日的采集会顺手留一个小提交（`KEEPALIVE` 文件）。
 - **抓什么**：`sources.json` —— Reddit、YouTube、Hugging Face、Mistral / Cohere / xAI / Google Research、欧盟数字政策、Ars Technica，以及几个只能整页代取的模型文档页；每天一次 Bing（国际版）主动搜索；以及 Agent Reach 读到的 B 站 AI 视频搜索、YouTube AI 视频搜索、V2EX 热议（只留 AI 相关的）。（Substack 自建站、NIST、ai.meta.com 在节点上同样取不到，已移出；Reddit 要等应用凭据。）
 - **怎么推**：`collect.py` 把条目打成一批，用 `INGEST_SECRET` 做 HMAC-SHA256 签名，POST 到服务器情报页面的投递口（`INGEST_URL`，形如 `http://<服务器>:8089/ui/ingest/overseas`）。服务器验签、防重放后落进收件箱，采集器每 30 分钟导入一次。
 - **只用标准库**：工作流本身只用 Python；另外装了一个固定的第三方只读工具 Agent Reach（官方 GitHub Release v1.6.3，不是 PyPI 上同名的那个包），用来搜 B 站 / YouTube 和读 V2EX 热议——这三类不需要登录；X / Reddit / 小红书要真人在浏览器里登录，节点上用不了。
@@ -13,7 +13,7 @@ aClaw 技术情报平台（服务器在国内）自己连不上的信源，由�
 | 类型 | 名称 | 含义 |
 |---|---|---|
 | Secret | `INGEST_SECRET` | 投递口令，与服务器 `/data/aclaw-intel/compose/.env` 里的 `OVERSEAS_INGEST_SECRET` 相同 |
-| Variable | `INGEST_URL` | 投递地址，服务器情报页面的 `/ui/ingest/overseas` |
+| Secret | `INGEST_URL` | 投递地址，服务器情报页面的 `/ui/ingest/overseas`（仓库公开后改为 Secret，不再用 Variable） |
 
 ## 本地试跑
 
