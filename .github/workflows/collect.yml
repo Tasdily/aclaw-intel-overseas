@@ -1,32 +1,29 @@
 name: overseas-collect
 
-# GitHub's schedule is best effort: with a 2-hourly cron only one to four of the twelve daily slots were delivered
-# on 2026-12-25..27, each five minutes to two hours late. So the clock now ticks every 15 minutes (UTC, off the busy
-# full and half hours), and the job decides whether a real collection is due: after each real collection the job writes
-# the time the next one is due into the repository variable NEXT_RUN_AT, and a run that starts earlier is skipped
-# before any runner starts (a skipped run costs no minutes). A manual run always collects.
+# Twelve slots a day (UTC, even hours at :37 — the start of an hour is the busiest moment for scheduled runs and
+# GitHub may drop queued ones there) plus manual runs. GitHub's schedule is best effort: one to four of the twelve
+# arrived each day on 2026-12-25..27, up to two hours late. A denser clock with the job skipping itself was tried on
+# 12-27 and taken back the same evening: the job cannot write the variable that would tell the next run when it is due
+# (a workflow's own token may not write repository variables), a run that starts a runner only to exit costs a billed
+# minute, and the account is on the free plan — 2,000 Actions minutes a month, 1,904 of them used by 12-27, mostly by
+# another repository. Until the node is triggered on purpose (a fine-grained token, on the server or in a repository
+# secret) this is the cadence: irregular, and the server flags the node only after twelve quiet hours.
 # The job sits outside the mainland firewall, fetches what the server cannot reach (sources.json), and posts one
 # signed batch to the server's drop-box.
 on:
   schedule:
-    - cron: "8,23,38,53 * * * *"
+    - cron: "37 */2 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
-  actions: write          # the one repository variable NEXT_RUN_AT, written after each real collection
 
 concurrency:
   group: overseas-collect
   cancel-in-progress: false
 
-env:
-  GH_TOKEN: ${{ github.token }}
-  COOLDOWN_MINUTES: "100"     # a real collection when this many minutes have passed since the end of the last one (about every 2 hours)
-
 jobs:
   collect:
-    if: github.event_name == 'workflow_dispatch' || vars.NEXT_RUN_AT == '' || github.run_started_at >= vars.NEXT_RUN_AT
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -52,9 +49,3 @@ jobs:
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
         run: python collect.py
-      - name: Note when the next real collection is due (a run that starts before that is skipped)
-        run: |
-          next=$(date -u -d "+${COOLDOWN_MINUTES} minutes" +%Y-%m-%dT%H:%M:%SZ)
-          gh variable set NEXT_RUN_AT --body "$next" --repo "$GITHUB_REPOSITORY" \
-            || echo "could not write NEXT_RUN_AT: until it is written, every scheduled run collects"
-          echo "next real collection from ${next} UTC"
