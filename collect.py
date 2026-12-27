@@ -423,11 +423,16 @@ def parse_page(body: bytes, base_url: str) -> tuple[str, list[str], list[tuple[s
     return re.sub(r"\s+", " ", unescape(title.group(1))).strip()[:200] if title else "", [line for line in lines if line], links
 
 
+def now_ts() -> float:
+    """Seconds since the epoch. Tests pin it, so sample feeds dated December 2026 never grow too old for the age filter."""
+    return time.time()
+
+
 def apply_filters(source: dict, items: list[dict]) -> list[dict]:
     keywords = [str(k).lower() for k in source.get("keywords") or []]
     exclude = re.compile(source["exclude"], re.I) if source.get("exclude") else None
     max_age = float(source.get("max_age_hours") or 72) * 3600
-    now = time.time()
+    now = now_ts()
     kept = []
     for item in items:
         text = f"{item['title']} {item.get('snippet') or ''}".lower()

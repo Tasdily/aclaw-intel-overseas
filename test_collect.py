@@ -6,9 +6,22 @@ import json
 import os
 import unittest
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from unittest import mock
 
 import collect
+
+NOW = datetime(2026, 12, 24, 4, 0, tzinfo=timezone.utc).timestamp()   # the sample feeds are dated 2026-12-20..23
+
+
+class _PinnedNow(unittest.TestCase):
+    """With the clock pinned the sample feeds stay within the age filter (72 h) for good, whatever day the suite runs on."""
+
+    def setUp(self):
+        patcher = mock.patch.object(collect, "now_ts", return_value=NOW)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
 
 RSS = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>Blog</title>
 <item><title>Meta &amp; more: &lt;b&gt;new models&lt;/b&gt;</title><link>https://ai.meta.com/blog/xyz/</link><pubDate>Mon, 22 Dec 2026 10:00:00 GMT</pubDate>
@@ -31,7 +44,7 @@ HTML = b"""<html><head><title>Models &amp; pricing</title><script>var skip = "sc
 <a href="/news/alpha">Alpha model announced today</a> <a href="/docs/other">Docs</a> <a href="https://x.test/news/beta">Beta release notes</a> <a href="/news/short">Go</a></body></html>"""
 
 
-class FeedTests(unittest.TestCase):
+class FeedTests(_PinnedNow):
     def test_rss_and_atom(self):
         items = collect.parse_feed(RSS)
         self.assertEqual(len(items), 1)
@@ -47,7 +60,7 @@ class FeedTests(unittest.TestCase):
         self.assertIsNone(collect.parse_time(None))
 
 
-class RedditAndPapersTests(unittest.TestCase):
+class RedditAndPapersTests(_PinnedNow):
     def test_outward_links_keep_the_article_url_and_low_scores_are_filtered(self):
         items = collect.parse_reddit(REDDIT)
         self.assertEqual([i["url"] for i in items], ["https://blog.example/new-model", "https://www.reddit.com/r/LocalLLaMA/comments/def/my_self/"])
@@ -151,7 +164,7 @@ class RedditAndPapersTests(unittest.TestCase):
         self.assertEqual((items[0]["url"], items[0]["author"], items[0]["score"], items[0]["snippet"]), ("https://huggingface.co/papers/2612.12345", "A, B, C et al.", 42, "We study how compute scales."))
 
 
-class PageAndLinkTests(unittest.TestCase):
+class PageAndLinkTests(_PinnedNow):
     def test_page_is_relayed_with_text_and_links(self):
         title, lines, links = collect.parse_page(HTML, "https://docs.test/en/models")
         self.assertEqual(title, "Models & pricing")
@@ -173,7 +186,7 @@ class PageAndLinkTests(unittest.TestCase):
         self.assertEqual(item["extra"]["links"][0], ["https://docs.test/", "Home"])
 
 
-class CollectAndPushTests(unittest.TestCase):
+class CollectAndPushTests(_PinnedNow):
     def test_health_and_signature(self):
         config = {"sources": [{"id": "ok_feed", "name": "OK", "type": "feed", "url": "https://a.test/rss", "tier": 3, "max_age_hours": 0},
                               {"id": "down", "name": "Down", "type": "feed", "url": "https://b.test/rss", "tier": 1}],
@@ -209,7 +222,7 @@ class CollectAndPushTests(unittest.TestCase):
 
 
 
-class AgentReachTests(unittest.TestCase):
+class AgentReachTests(_PinnedNow):
     ANSWER = {"ok": True, "backend": "bili-cli", "items": [
         {"title": "GPT-6.3 发布解读", "url": "https://www.bilibili.com/video/BV1", "author": "u", "published_at": "", "text": " first\n para ", "raw": {"x": 1}},
         {"title": "No url", "url": None},
